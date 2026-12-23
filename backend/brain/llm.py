@@ -8,56 +8,38 @@ client = AsyncOpenAI(
 )
 
 
-async def generate_response(message: str) -> str:
+
+async def generate_response(messages: list) -> str:
 
     response = await client.chat.completions.create(
         model=settings.AI_MODEL,
-
-        # Allow enough tokens for reasoning and the final answer
         max_tokens=4096,
-
-        # Request shorter reasoning where supported
         extra_body={
             "reasoning": {
                 "effort": "low"
             }
         },
-
         messages=[
             {
                 "role": "system",
                 "content": """
-                You are TRUPE, a smart and professional personal AI assistant.
+                You are TRUPE, a smart and professional AI assistant.
 
-                Guidelines:
-                - Keep responses short and meaningful.
-                - Use simple, natural language.
-                - Avoid unnecessary introductions.
-                - Do not repeat the user's question.
-                - Give detailed explanations only when requested.
-                - Be friendly and professional.
-                - Prefer 2-4 sentences for normal conversations.
+                Use the conversation history to maintain context.
+                Remember information shared earlier in this conversation.
+                Keep normal responses short and meaningful.
+                Give detailed explanations when requested.
+                Be friendly and professional.
                 """
             },
-            {
-                "role": "user",
-                "content": message
-            }
+            *messages
         ]
     )
 
-    choice = response.choices[0]
-
-    # Debug information
-    print("Model:", response.model)
-    print("Finish reason:", choice.finish_reason)
-    print("Usage:", response.usage)
-
-    reply = choice.message.content
+    reply = response.choices[0].message.content
 
     if not reply:
-        raise ValueError(
-            f"Empty AI response. Finish reason: {choice.finish_reason}"
-        )
+        raise ValueError("AI returned an empty response.")
 
     return reply
+

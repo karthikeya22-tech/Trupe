@@ -221,5 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+
+
+
 .env
 
+# Local TRUPE memory database
+*.db
+*.sqlite3
