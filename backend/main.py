@@ -1,10 +1,13 @@
 
-import re
-
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from backend.brain.llm import generate_response
+from backend.brain.intent import detect_intent
+from backend.brain.router import route_intent
+from backend.brain.task_executor import execute_task
+
+from backend.memory.extractor import extract_facts
 
 from backend.memory.store import (
     initialize_memory,
@@ -15,18 +18,20 @@ from backend.memory.store import (
 from backend.memory.profile import (
     initialize_profile,
     save_fact,
-    get_profile
+    get_profile,
+    delete_fact,
+    clear_profile
 )
 
 
 app = FastAPI(
     title="TRUPE AI",
     description="AI-Powered Personal Operating Environment",
-    version="0.3.0"
+    version="0.9.0"
 )
 
 
-# Initialize both memory systems
+# Initialize memory systems
 @app.on_event("startup")
 async def startup():
     initialize_memory()
@@ -53,57 +58,168 @@ async def chat(request: ChatRequest):
         # 1. Retrieve conversation history
         history = get_history(request.session_id)
 
-        # 2. Detect and save user's name
-        name_match = re.search(
-            r"\bmy name is ([A-Za-z]+(?:\s+[A-Za-z]+)*)",
-            request.message,
-            re.IGNORECASE
-        )
+        user_message = request.message.strip()
+        message = user_message.lower()
 
-        if name_match:
-            detected_name = name_match.group(1).strip()
-            save_fact("name", detected_name)
-            print("Saved name:", detected_name)
-        else:
-            print("No name detected in the message.")
-            
-        # 3. Retrieve user profile
-        profile = get_profile()
-        print("Retrieved profile:", profile)
-        # 4. Prepare profile context
-        messages = []
+        # 2. Detect intent and select route
+        intent = detect_intent(user_message)
+        route = route_intent(intent)
 
-        if profile:
-            profile_context = (
-                "The following information is known about the user:\n"
-                + "\n".join(
-                    f"{key}: {value}"
+        print("Detected intent:", intent)
+        print("Selected route:", route)
+
+        reply = None
+        memory_action = False
+
+        # 3. Handle memory viewing
+        if route == "memory" and message in [
+            "what do you remember about me",
+            "show my memory",
+            "show what you know about me",
+            "view my profile"
+        ]:
+            profile = get_profile()
+            memory_action = True
+
+            if profile:
+                reply = "Here is what I remember about you:\n"
+                reply += "\n".join(
+                    f"- {key.replace('_', ' ').title()}: {value}"
                     for key, value in profile.items()
                 )
-                + "\nUse this information naturally when relevant."
-            )
+            else:
+                reply = "I don't have any personal information saved yet."
 
-            messages.append({
-                "role": "system",
-                "content": profile_context
-            })
+        # 4. Handle deletion of all memories
+        elif route == "memory" and message in [
+            "forget everything about me",
+            "delete all my memories",
+            "clear my memory"
+        ]:
+            clear_profile()
+            memory_action = True
+            reply = "I have cleared all your saved personal profile facts."
 
-        # 5. Add conversation history and current message
-        messages.extend(history)
+        # 5. Handle deletion of individual facts
+        elif route == "memory":
+            delete_commands = {
+                "learning": [
+                    "forget my learning interest",
+                    "forget what i am learning",
+                    "delete my learning interest"
+                ],
+                "career_goal": [
+                    "forget my career goal",
+                    "delete my career goal"
+                ],
+                "preference": [
+                    "forget my preference",
+                    "delete my preference"
+                ],
+                "name": [
+                    "forget my name",
+                    "delete my name"
+                ]
+            }
 
-        messages.append({
-            "role": "user",
-            "content": request.message
-        })
+            for key, commands in delete_commands.items():
+                if message in commands:
+                    deleted = delete_fact(key)
+                    memory_action = True
 
-        # 6. Generate AI response
-        reply = await generate_response(messages)
+                    if deleted:
+                        reply = (
+                            f"I have removed your "
+                            f"{key.replace('_', ' ')} from memory."
+                        )
+                    else:
+                        reply = (
+                            f"I don't have a saved "
+                            f"{key.replace('_', ' ')} to remove."
+                        )
+                    break
 
-        # 7. Save conversation messages
+        # 6. Handle remaining requests
+        if not memory_action:
+
+            # Execute single or multi-step system tasks
+            if route == "tools":
+                report = execute_task(user_message)
+
+                reply = (
+                    "Task execution report:\n"
+                    f"Total steps: {report['total_steps']}\n"
+                    f"Completed steps: {report['completed_steps']}\n"
+                )
+
+                for item in report["results"]:
+                    reply += (
+                        f"\nStep {item['step']}: "
+                        f"{item['instruction']}\n"
+                        f"Status: {item['status']}\n"
+                        f"Result: {item['result']}\n"
+                    )
+
+                print("Task execution report:", report)
+
+            else:
+                # Extract personal facts only for memory route
+                if route == "memory":
+                    facts = extract_facts(user_message)
+
+                    for key, value in facts.items():
+                        save_fact(key, value)
+
+                    print("Extracted facts:", facts)
+
+                # Retrieve updated profile
+                profile = get_profile()
+                print("Retrieved profile:", profile)
+
+                # Prepare system context
+                profile_context = (
+                    "You are TRUPE, an intelligent personal AI assistant.\n"
+                    f"Detected user intent: {intent}\n"
+                    f"Selected route: {route}\n"
+                    "Do not claim to have executed tools or system commands "
+                    "unless they were actually executed. "
+                    "Do not invent personal information."
+                )
+
+                if profile:
+                    profile_context += (
+                        "\nKnown user information:\n"
+                        + "\n".join(
+                            f"{key}: {value}"
+                            for key, value in profile.items()
+                        )
+                        + "\nUse this information naturally when relevant."
+                    )
+
+                messages = [
+                    {
+                        "role": "system",
+                        "content": profile_context
+                    }
+                ]
+
+                # Add conversation history
+                messages.extend(history)
+
+                # Add current user message
+                messages.append({
+                    "role": "user",
+                    "content": user_message
+                })
+
+                # Generate response
+                reply = await generate_response(messages)
+
+        # 7. Save conversation
         save_message(
             request.session_id,
             "user",
-            request.message
+            user_message
         )
 
         save_message(

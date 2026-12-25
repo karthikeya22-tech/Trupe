@@ -1,3 +1,4 @@
+
 import sqlite3
 from pathlib import Path
 
@@ -30,6 +31,25 @@ def get_profile():
         rows = connection.execute("""
             SELECT fact_key, fact_value
             FROM user_profile
+            ORDER BY fact_key
         """).fetchall()
 
-    return {key: value for key, value in rows}
+    return {
+        key: value
+        for key, value in rows
+    }
+
+
+def delete_fact(key: str):
+    with sqlite3.connect(DB_PATH) as connection:
+        cursor = connection.execute("""
+            DELETE FROM user_profile
+            WHERE fact_key = ?
+        """, (key,))
+
+        return cursor.rowcount > 0
+
+
+def clear_profile():
+    with sqlite3.connect(DB_PATH) as connection:
+        connection.execute("DELETE FROM user_profile")
