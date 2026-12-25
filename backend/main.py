@@ -5,7 +5,10 @@ from pydantic import BaseModel, Field
 from backend.brain.llm import generate_response
 from backend.brain.intent import detect_intent
 from backend.brain.router import route_intent
-from backend.brain.task_executor import execute_task
+from backend.brain.task_executor import (
+    execute_task,
+    execute_llm_task
+)
 
 from backend.memory.extractor import extract_facts
 from backend.memory.store import (
@@ -25,7 +28,7 @@ from backend.memory.profile import (
 app = FastAPI(
     title="TRUPE AI",
     description="AI-Powered Personal Operating Environment",
-    version="1.0.0"
+    version="1.1.0"
 )
 
 
@@ -108,11 +111,20 @@ def handle_memory_delete(message: str) -> str:
             deleted = delete_fact(key)
 
             if deleted:
-                return f"I have removed your {key.replace('_', ' ')} from memory."
+                return (
+                    f"I have removed your "
+                    f"{key.replace('_', ' ')} from memory."
+                )
 
-            return f"I don't have a saved {key.replace('_', ' ')} to remove."
+            return (
+                f"I don't have a saved "
+                f"{key.replace('_', ' ')} to remove."
+            )
 
-    return "I couldn't identify which personal information you want me to delete."
+    return (
+        "I couldn't identify which personal information "
+        "you want me to delete."
+    )
 
 
 @app.post("/api/v1/chat", response_model=ChatResponse)
@@ -134,15 +146,15 @@ async def chat(request: ChatRequest):
         print("Detected intent:", intent)
         print("Selected route:", route)
 
-        # Memory viewing
+        # 1. Memory viewing
         if intent == "memory_view":
             reply = handle_memory_view()
 
-        # Memory deletion
+        # 2. Memory deletion
         elif intent == "memory_delete":
             reply = handle_memory_delete(user_message)
 
-        # Personal information storage
+        # 3. Personal information storage
         elif intent == "personal_information":
             facts = extract_facts(user_message)
 
@@ -159,18 +171,26 @@ async def chat(request: ChatRequest):
                 )
             else:
                 reply = (
-                    "I understood that you're sharing personal information, "
-                    "but couldn't extract a supported fact yet."
+                    "I understood that you're sharing personal "
+                    "information, but couldn't extract a "
+                    "supported fact yet."
                 )
 
-        # System commands AND task requests
-        elif route in ["tools", "task"]:
+        # 4. Rule-based system commands
+        elif route == "tools":
             report = execute_task(user_message)
             reply = format_execution_report(report)
 
-            print("Task execution report:", report)
+            print("Rule-based execution report:", report)
 
-        # General AI conversation
+        # 5. LLM-based task planning and execution
+        elif route == "task":
+            report = await execute_llm_task(user_message)
+            reply = format_execution_report(report)
+
+            print("LLM execution report:", report)
+
+        # 6. General AI conversation
         else:
             profile = get_profile()
 
@@ -194,10 +214,14 @@ async def chat(request: ChatRequest):
                 )
 
             messages = [
-                {"role": "system", "content": profile_context}
+                {
+                    "role": "system",
+                    "content": profile_context
+                }
             ]
 
             messages.extend(history)
+
             messages.append({
                 "role": "user",
                 "content": user_message
@@ -205,9 +229,18 @@ async def chat(request: ChatRequest):
 
             reply = await generate_response(messages)
 
-        # Save conversation
-        save_message(request.session_id, "user", user_message)
-        save_message(request.session_id, "assistant", reply)
+        # 7. Save conversation
+        save_message(
+            request.session_id,
+            "user",
+            user_message
+        )
+
+        save_message(
+            request.session_id,
+            "assistant",
+            reply
+        )
 
         return ChatResponse(
             assistant="TRUPE",
@@ -219,7 +252,10 @@ async def chat(request: ChatRequest):
         raise
 
     except Exception as error:
-        print(f"TRUPE Error: {type(error).__name__}: {error}")
+        print(
+            f"TRUPE Error: "
+            f"{type(error).__name__}: {error}"
+        )
 
         raise HTTPException(
             status_code=502,
