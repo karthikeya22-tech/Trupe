@@ -2,7 +2,7 @@
 from backend.brain.router import route_intent
 
 
-def test_brain_router():
+def test_router():
 
     test_cases = [
         ("question", "llm"),
@@ -10,20 +10,35 @@ def test_brain_router():
         ("memory_view", "memory"),
         ("memory_delete", "memory"),
         ("system_command", "tools"),
-        ("task_request", "task")
+        ("task_request", "task"),
+
+        # Additional validation tests
+        ("QUESTION", "llm"),
+        ("  task_request  ", "task"),
+        ("unknown_intent", "llm"),
+        ("", "llm"),
+        (None, "llm"),
+        (123, "llm")
     ]
+
+    passed = 0
 
     for intent, expected in test_cases:
         actual = route_intent(intent)
 
-        print(f"Intent: {intent}")
-        print(f"Expected route: {expected}")
-        print(f"Actual route: {actual}")
+        if actual == expected:
+            passed += 1
+            print(f"PASS: {intent} -> {actual}")
+        else:
+            print(
+                f"FAIL: {intent} | "
+                f"Expected: {expected}, Got: {actual}"
+            )
 
-        assert actual == expected
+    print(f"\nResults: {passed}/{len(test_cases)} tests passed")
 
-        print("Result: PASS\n")
+    assert passed == len(test_cases), "Some router tests failed!"
 
 
 if __name__ == "__main__":
-    test_brain_router()
+    test_router()

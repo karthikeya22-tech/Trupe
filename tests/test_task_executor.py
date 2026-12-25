@@ -1,30 +1,71 @@
 
+from unittest.mock import patch
+
 from backend.brain.task_executor import execute_task
 
 
-def test_task_executor():
+def test_successful_execution():
+    """Test when all task steps execute successfully."""
 
-    request = "Open Notepad and then open Calculator"
-
-    report = execute_task(request)
-
-    print("\nTRUPE Task Execution Report")
-    print("--------------------------")
-
-    print("Original request:", report["original_request"])
-    print("Total steps:", report["total_steps"])
-    print("Completed steps:", report["completed_steps"])
-
-    for item in report["results"]:
-        print(f"\nStep {item['step']}: {item['instruction']}")
-        print("Status:", item["status"])
-        print("Result:", item["result"])
+    with patch(
+        "backend.brain.task_executor.handle_system_command",
+        return_value="Successfully launched application."
+    ):
+        report = execute_task(
+            "Open Notepad and then open Calculator"
+        )
 
     assert report["total_steps"] == 2
     assert report["completed_steps"] == 2
+    assert report["failed_steps"] == 0
+    assert report["unsupported_steps"] == 0
+    assert report["overall_status"] == "completed"
 
-    print("\nTask executor test: PASS")
+    print("PASS: Successful execution")
+
+
+def test_partial_failure():
+    """Test whether execution continues after a step fails."""
+
+    with patch(
+        "backend.brain.task_executor.handle_system_command",
+        side_effect=[
+            "Application could not be launched.",
+            "Successfully launched calculator."
+        ]
+    ):
+        report = execute_task(
+            "Open Notepad and then open Calculator"
+        )
+
+    assert report["total_steps"] == 2
+    assert report["completed_steps"] == 1
+    assert report["failed_steps"] == 1
+    assert report["overall_status"] == "partially_completed"
+
+    print("PASS: Partial failure handling")
+
+
+def test_unsupported_task():
+    """Test handling of unsupported task intents."""
+
+    report = execute_task("Explain neural networks")
+
+    assert report["total_steps"] == 1
+    assert report["completed_steps"] == 0
+    assert report["unsupported_steps"] == 1
+    assert report["overall_status"] == "unsupported"
+
+    print("PASS: Unsupported task handling")
+
+
+def run_all_tests():
+    test_successful_execution()
+    test_partial_failure()
+    test_unsupported_task()
+
+    print("\nAll Task Executor V2 tests passed!")
 
 
 if __name__ == "__main__":
-    test_task_executor()
+    run_all_tests()

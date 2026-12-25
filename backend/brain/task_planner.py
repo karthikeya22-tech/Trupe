@@ -1,31 +1,46 @@
 
+import re
+
 from backend.brain.intent import detect_intent
 
 
 def create_task_plan(message: str) -> dict:
-    text = message.lower().strip()
+    """
+    Converts a user request into an ordered sequence of tasks.
+    """
 
-    # Split simple sequential commands
-    separators = [
-        " and then ",
-        " then ",
-        " and "
-    ]
+    if not isinstance(message, str):
+        raise TypeError("Task request must be a string.")
 
-    parts = [text]
+    text = message.strip()
 
-    for separator in separators:
-        new_parts = []
+    if not text:
+        return {
+            "original_request": message,
+            "total_steps": 0,
+            "steps": []
+        }
 
-        for part in parts:
-            new_parts.extend(part.split(separator))
+    # Normalize whitespace
+    text = re.sub(r"\s+", " ", text)
 
-        parts = new_parts
+    # Split sequential instructions.
+    # 'and' is only treated as a separator when followed by
+    # another recognizable system command.
+    separator_pattern = (
+        r"\s+and then\s+"
+        r"|\s+then\s+"
+        r"|\s+and\s+(?=(?:please\s+)?"
+        r"(?:can you\s+|could you\s+|would you\s+)?"
+        r"(?:open|launch|start|run|close)\b)"
+    )
+
+    parts = re.split(separator_pattern, text, flags=re.IGNORECASE)
 
     steps = []
 
     for part in parts:
-        command = part.strip()
+        command = part.strip(" .,!?\t")
 
         if not command:
             continue

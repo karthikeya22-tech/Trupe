@@ -1,6 +1,6 @@
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.brain.llm import generate_response
 from backend.brain.intent import detect_intent
@@ -8,13 +8,11 @@ from backend.brain.router import route_intent
 from backend.brain.task_executor import execute_task
 
 from backend.memory.extractor import extract_facts
-
 from backend.memory.store import (
     initialize_memory,
     save_message,
     get_history
 )
-
 from backend.memory.profile import (
     initialize_profile,
     save_fact,
@@ -27,11 +25,10 @@ from backend.memory.profile import (
 app = FastAPI(
     title="TRUPE AI",
     description="AI-Powered Personal Operating Environment",
-    version="0.9.0"
+    version="1.0.0"
 )
 
 
-# Initialize memory systems
 @app.on_event("startup")
 async def startup():
     initialize_memory()
@@ -39,8 +36,8 @@ async def startup():
 
 
 class ChatRequest(BaseModel):
-    session_id: str
-    message: str
+    session_id: str = Field(min_length=1)
+    message: str = Field(min_length=1)
 
 
 class ChatResponse(BaseModel):
@@ -49,184 +46,168 @@ class ChatResponse(BaseModel):
     status: str
 
 
-@app.post(
-    "/api/v1/chat",
-    response_model=ChatResponse
-)
+def format_execution_report(report: dict) -> str:
+    reply = (
+        "TRUPE Task Execution Report\n"
+        "--------------------------\n"
+        f"Overall status: {report['overall_status']}\n"
+        f"Total steps: {report['total_steps']}\n"
+        f"Completed: {report['completed_steps']}\n"
+        f"Failed: {report['failed_steps']}\n"
+        f"Unsupported: {report['unsupported_steps']}\n"
+    )
+
+    for item in report["results"]:
+        reply += (
+            f"\nStep {item['step']}: {item['instruction']}\n"
+            f"Intent: {item['intent']}\n"
+            f"Status: {item['status']}\n"
+            f"Result: {item['result']}\n"
+        )
+
+    return reply
+
+
+def handle_memory_view() -> str:
+    profile = get_profile()
+
+    if not profile:
+        return "I don't have any personal information saved yet."
+
+    return (
+        "Here is what I remember about you:\n"
+        + "\n".join(
+            f"- {key.replace('_', ' ').title()}: {value}"
+            for key, value in profile.items()
+        )
+    )
+
+
+def handle_memory_delete(message: str) -> str:
+    text = message.lower().strip()
+
+    if any(phrase in text for phrase in [
+        "forget everything about me",
+        "delete all my memories",
+        "clear my memory",
+        "clear my memories",
+        "clear my profile"
+    ]):
+        clear_profile()
+        return "All saved personal profile facts have been cleared."
+
+    categories = {
+        "name": ["name"],
+        "learning": ["learning interest", "learning"],
+        "career_goal": ["career goal"],
+        "preference": ["preference"]
+    }
+
+    for key, keywords in categories.items():
+        if any(keyword in text for keyword in keywords):
+            deleted = delete_fact(key)
+
+            if deleted:
+                return f"I have removed your {key.replace('_', ' ')} from memory."
+
+            return f"I don't have a saved {key.replace('_', ' ')} to remove."
+
+    return "I couldn't identify which personal information you want me to delete."
+
+
+@app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     try:
-        # 1. Retrieve conversation history
+        user_message = request.message.strip()
+
+        if not user_message:
+            raise HTTPException(
+                status_code=400,
+                detail="Message cannot be empty."
+            )
+
         history = get_history(request.session_id)
 
-        user_message = request.message.strip()
-        message = user_message.lower()
-
-        # 2. Detect intent and select route
         intent = detect_intent(user_message)
         route = route_intent(intent)
 
         print("Detected intent:", intent)
         print("Selected route:", route)
 
-        reply = None
-        memory_action = False
+        # Memory viewing
+        if intent == "memory_view":
+            reply = handle_memory_view()
 
-        # 3. Handle memory viewing
-        if route == "memory" and message in [
-            "what do you remember about me",
-            "show my memory",
-            "show what you know about me",
-            "view my profile"
-        ]:
-            profile = get_profile()
-            memory_action = True
+        # Memory deletion
+        elif intent == "memory_delete":
+            reply = handle_memory_delete(user_message)
 
-            if profile:
-                reply = "Here is what I remember about you:\n"
-                reply += "\n".join(
-                    f"- {key.replace('_', ' ').title()}: {value}"
-                    for key, value in profile.items()
-                )
-            else:
-                reply = "I don't have any personal information saved yet."
+        # Personal information storage
+        elif intent == "personal_information":
+            facts = extract_facts(user_message)
 
-        # 4. Handle deletion of all memories
-        elif route == "memory" and message in [
-            "forget everything about me",
-            "delete all my memories",
-            "clear my memory"
-        ]:
-            clear_profile()
-            memory_action = True
-            reply = "I have cleared all your saved personal profile facts."
-
-        # 5. Handle deletion of individual facts
-        elif route == "memory":
-            delete_commands = {
-                "learning": [
-                    "forget my learning interest",
-                    "forget what i am learning",
-                    "delete my learning interest"
-                ],
-                "career_goal": [
-                    "forget my career goal",
-                    "delete my career goal"
-                ],
-                "preference": [
-                    "forget my preference",
-                    "delete my preference"
-                ],
-                "name": [
-                    "forget my name",
-                    "delete my name"
-                ]
-            }
-
-            for key, commands in delete_commands.items():
-                if message in commands:
-                    deleted = delete_fact(key)
-                    memory_action = True
-
-                    if deleted:
-                        reply = (
-                            f"I have removed your "
-                            f"{key.replace('_', ' ')} from memory."
-                        )
-                    else:
-                        reply = (
-                            f"I don't have a saved "
-                            f"{key.replace('_', ' ')} to remove."
-                        )
-                    break
-
-        # 6. Handle remaining requests
-        if not memory_action:
-
-            # Execute single or multi-step system tasks
-            if route == "tools":
-                report = execute_task(user_message)
+            if facts:
+                for key, value in facts.items():
+                    save_fact(key, value)
 
                 reply = (
-                    "Task execution report:\n"
-                    f"Total steps: {report['total_steps']}\n"
-                    f"Completed steps: {report['completed_steps']}\n"
-                )
-
-                for item in report["results"]:
-                    reply += (
-                        f"\nStep {item['step']}: "
-                        f"{item['instruction']}\n"
-                        f"Status: {item['status']}\n"
-                        f"Result: {item['result']}\n"
+                    "I've saved the following information:\n"
+                    + "\n".join(
+                        f"- {key.replace('_', ' ').title()}: {value}"
+                        for key, value in facts.items()
                     )
-
-                print("Task execution report:", report)
-
+                )
             else:
-                # Extract personal facts only for memory route
-                if route == "memory":
-                    facts = extract_facts(user_message)
-
-                    for key, value in facts.items():
-                        save_fact(key, value)
-
-                    print("Extracted facts:", facts)
-
-                # Retrieve updated profile
-                profile = get_profile()
-                print("Retrieved profile:", profile)
-
-                # Prepare system context
-                profile_context = (
-                    "You are TRUPE, an intelligent personal AI assistant.\n"
-                    f"Detected user intent: {intent}\n"
-                    f"Selected route: {route}\n"
-                    "Do not claim to have executed tools or system commands "
-                    "unless they were actually executed. "
-                    "Do not invent personal information."
+                reply = (
+                    "I understood that you're sharing personal information, "
+                    "but couldn't extract a supported fact yet."
                 )
 
-                if profile:
-                    profile_context += (
-                        "\nKnown user information:\n"
-                        + "\n".join(
-                            f"{key}: {value}"
-                            for key, value in profile.items()
-                        )
-                        + "\nUse this information naturally when relevant."
+        # System commands AND task requests
+        elif route in ["tools", "task"]:
+            report = execute_task(user_message)
+            reply = format_execution_report(report)
+
+            print("Task execution report:", report)
+
+        # General AI conversation
+        else:
+            profile = get_profile()
+
+            profile_context = (
+                "You are TRUPE, an intelligent personal AI assistant.\n"
+                f"Detected user intent: {intent}\n"
+                f"Selected route: {route}\n"
+                "Do not claim to have executed tools or system commands "
+                "unless they were actually executed.\n"
+                "Do not invent personal information."
+            )
+
+            if profile:
+                profile_context += (
+                    "\nKnown user information:\n"
+                    + "\n".join(
+                        f"{key}: {value}"
+                        for key, value in profile.items()
                     )
+                    + "\nUse this information naturally when relevant."
+                )
 
-                messages = [
-                    {
-                        "role": "system",
-                        "content": profile_context
-                    }
-                ]
+            messages = [
+                {"role": "system", "content": profile_context}
+            ]
 
-                # Add conversation history
-                messages.extend(history)
+            messages.extend(history)
+            messages.append({
+                "role": "user",
+                "content": user_message
+            })
 
-                # Add current user message
-                messages.append({
-                    "role": "user",
-                    "content": user_message
-                })
+            reply = await generate_response(messages)
 
-                # Generate response
-                reply = await generate_response(messages)
-
-        # 7. Save conversation
-        save_message(
-            request.session_id,
-            "user",
-            user_message
-        )
-
-        save_message(
-            request.session_id,
-            "assistant",
-            reply
-        )
+        # Save conversation
+        save_message(request.session_id, "user", user_message)
+        save_message(request.session_id, "assistant", reply)
 
         return ChatResponse(
             assistant="TRUPE",
@@ -234,8 +215,11 @@ async def chat(request: ChatRequest):
             status="success"
         )
 
-    except Exception as e:
-        print(f"TRUPE Error: {type(e).__name__}: {e}")
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        print(f"TRUPE Error: {type(error).__name__}: {error}")
 
         raise HTTPException(
             status_code=502,
