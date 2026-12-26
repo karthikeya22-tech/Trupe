@@ -2,6 +2,40 @@
 from backend.brain.llm import generate_json_response
 
 
+SUPPORTED_APPLICATIONS = {
+    "chrome": ["chrome", "google chrome"],
+    "notepad": ["notepad"],
+    "calculator": ["calculator"],
+    "file explorer": ["file explorer", "explorer"],
+    "command prompt": ["command prompt", "cmd"],
+}
+
+
+def _normalize_task_action(action: str, description: str) -> str:
+    """
+    Normalize clearly identifiable application-opening tasks.
+
+    Only converts general_task when the description explicitly
+    requests opening a supported application.
+    """
+
+    normalized_action = action.strip().lower()
+    text = description.strip().lower()
+
+    if normalized_action != "general_task":
+        return normalized_action
+
+    if not text.startswith(("open ", "launch ", "start ")):
+        return normalized_action
+
+    for application, aliases in SUPPORTED_APPLICATIONS.items():
+        for alias in aliases:
+            if alias in text:
+                return "open_application"
+
+    return normalized_action
+
+
 async def create_dependency_plan(message: str) -> dict:
     """
     Generate and validate a dependency-aware task plan.
@@ -23,20 +57,44 @@ async def create_dependency_plan(message: str) -> dict:
         "tasks": [
             {
                 "task_id": "task_1",
-                "action": "general_task",
-                "description": "First task",
+                "action": "open_application",
+                "description": "Open Chrome",
                 "depends_on": []
             },
             {
                 "task_id": "task_2",
-                "action": "general_task",
-                "description": "Second task",
+                "action": "open_application",
+                "description": "Open Notepad",
                 "depends_on": ["task_1"]
             }
         ]
     }
 
-    Rules:
+    SUPPORTED ACTION TYPES:
+
+    1. open_application:
+       Use this when the user asks to open, launch or start
+       an application supported by TRUPE.
+
+       Supported applications:
+       - Chrome
+       - Notepad
+       - Calculator
+       - File Explorer
+       - Command Prompt
+
+    2. general_task:
+       Use this for tasks that are not supported by the
+       application-opening capability.
+
+    IMPORTANT:
+    - Never label an application-opening task as general_task.
+    - Use open_application for each supported application.
+    - Keep descriptions clear and specific.
+    - Do not invent actions that the user did not request.
+
+    PLANNING RULES:
+
     1. Break complex requests into clear individual tasks.
     2. Assign every task a unique ID.
     3. Use depends_on to identify prerequisite tasks.
@@ -122,11 +180,16 @@ async def create_dependency_plan(message: str) -> dict:
                 f"Task {task_id} cannot depend on itself."
             )
 
+        normalized_action = _normalize_task_action(
+            action,
+            description
+        )
+
         task_ids.add(task_id)
 
         validated_tasks.append({
             "task_id": task_id,
-            "action": action.strip(),
+            "action": normalized_action,
             "description": description.strip(),
             "depends_on": [
                 dependency.strip()
@@ -145,11 +208,6 @@ async def create_dependency_plan(message: str) -> dict:
                 )
 
     # Calculate topological execution order.
-    task_lookup = {
-        task["task_id"]: task
-        for task in validated_tasks
-    }
-
     completed = set()
     execution_order = []
 

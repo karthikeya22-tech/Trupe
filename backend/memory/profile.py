@@ -1,55 +1,49 @@
 
-import sqlite3
-from pathlib import Path
+"""Backward-compatible profile helpers built on personal memory storage."""
 
-DB_PATH = Path(__file__).resolve().parent / "trupe_memory.db"
+from backend.memory.personal_memory import (
+    clear_memories,
+    delete_memory,
+    initialize_personal_memory,
+    list_memories,
+    add_memory,
+)
+
+
+LEGACY_KEY_CATEGORIES = {
+    "name": "profile",
+    "education": "education",
+    "learning": "education",
+    "career_goal": "career",
+    "favorite_language": "preference",
+    "preference": "preference",
+    "technical_skill": "skills",
+}
 
 
 def initialize_profile():
-    with sqlite3.connect(DB_PATH) as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS user_profile (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                fact_key TEXT NOT NULL UNIQUE,
-                fact_value TEXT NOT NULL
-            )
-        """)
+    initialize_personal_memory()
 
 
 def save_fact(key: str, value: str):
-    with sqlite3.connect(DB_PATH) as connection:
-        connection.execute("""
-            INSERT INTO user_profile (fact_key, fact_value)
-            VALUES (?, ?)
-            ON CONFLICT(fact_key)
-            DO UPDATE SET fact_value = excluded.fact_value
-        """, (key, value))
+    category = LEGACY_KEY_CATEGORIES.get(key.strip().lower(), "profile")
+    add_memory(category, key, value, confidence=0.95)
 
 
 def get_profile():
-    with sqlite3.connect(DB_PATH) as connection:
-        rows = connection.execute("""
-            SELECT fact_key, fact_value
-            FROM user_profile
-            ORDER BY fact_key
-        """).fetchall()
-
-    return {
-        key: value
-        for key, value in rows
-    }
+    profile = {}
+    for memory in list_memories():
+        profile[memory["key"]] = memory["value"]
+    return profile
 
 
 def delete_fact(key: str):
-    with sqlite3.connect(DB_PATH) as connection:
-        cursor = connection.execute("""
-            DELETE FROM user_profile
-            WHERE fact_key = ?
-        """, (key,))
-
-        return cursor.rowcount > 0
+    normalized = key.strip().lower().replace(" ", "_")
+    for memory in list_memories():
+        if memory["key"] == normalized:
+            return delete_memory(memory["memory_id"])
+    return False
 
 
 def clear_profile():
-    with sqlite3.connect(DB_PATH) as connection:
-        connection.execute("DELETE FROM user_profile")
+    clear_memories()

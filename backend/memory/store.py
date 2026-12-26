@@ -2,10 +2,14 @@
 import sqlite3
 from pathlib import Path
 
+
+# Shared SQLite database path
 DB_PATH = Path(__file__).resolve().parent / "trupe_memory.db"
 
 
 def initialize_memory():
+    """Create the conversation memory table if it does not exist."""
+
     with sqlite3.connect(DB_PATH) as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS conversations (
@@ -24,6 +28,8 @@ def initialize_memory():
 
 
 def save_message(session_id: str, role: str, content: str):
+    """Save a conversation message."""
+
     with sqlite3.connect(DB_PATH) as connection:
         connection.execute(
             """
@@ -36,6 +42,8 @@ def save_message(session_id: str, role: str, content: str):
 
 
 def get_history(session_id: str, limit: int = 20):
+    """Retrieve recent conversation history in chronological order."""
+
     with sqlite3.connect(DB_PATH) as connection:
         rows = connection.execute(
             """
