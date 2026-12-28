@@ -43,6 +43,7 @@ from backend.memory.personal_memory import (
     retrieve_relevant_memories,
 )
 from backend.memory.extractor import extract_memory_candidates
+from backend.memory.context_builder import build_memory_context
 
 from backend.memory.execution_store import (
     initialize_execution_store,
@@ -373,11 +374,9 @@ async def chat(request: ChatRequest):
             print("LLM execution report:", report)
 
         else:
-            relevant_memories = retrieve_relevant_memories(
-                user_message,
-                limit=8,
-            )
-            memory_context = format_memory_context(relevant_memories)
+            memory_context = build_memory_context(
+                query=user_message,
+            )["text"]
 
             profile_context = (
                 "You are TRUPE, an intelligent personal AI assistant.\n"
@@ -475,11 +474,9 @@ async def agent_endpoint(request: AgentRequest):
         print("TRUPE Agent Request:", user_message)
         print("Previous conversation messages:", len(history))
 
-        relevant_memories = retrieve_relevant_memories(
-            user_message,
-            limit=8,
-        )
-        memory_context = format_memory_context(relevant_memories)
+        memory_context = build_memory_context(
+            query=user_message,
+        )["text"]
 
         # Execute agent with previous conversation context.
         report = await run_agent(

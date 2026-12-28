@@ -4,6 +4,8 @@ import sqlite3
 from pathlib import Path
 from typing import Iterable
 
+from backend.memory.relevance import rank_memories
+
 
 DB_PATH = Path(__file__).resolve().parent / "trupe_memory.db"
 
@@ -236,58 +238,18 @@ def retrieve_relevant_memories(query: str, limit: int = 8,
                                db_path: Path | str | None = None
                                ) -> list[dict]:
     """Retrieve memories related to a query using deterministic relevance."""
-    if not isinstance(query, str) or not query.strip():
-        return []
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("limit must be a positive integer.")
-
-    query_terms = _normalize_terms(query)
-    scored: list[tuple[int, dict]] = []
-
-    key_aliases = {
-        "favorite_programming_language": (
-            "favourite", "favorite", "language", "programming"
-        ),
-        "career_goal": ("career", "goal", "aspire", "aim", "engineer"),
-        "education": ("study", "studying", "student", "education", "course"),
-        "name": ("name", "called"),
-        "preference": ("prefer", "preference", "like", "favorite", "favourite"),
-    }
-
-    for memory in list_memories(db_path=db_path):
-        haystack_terms = _normalize_terms(
-            " ".join((
-                memory["category"],
-                memory["key"].replace("_", " "),
-                memory["value"],
-            ))
-        )
-        score = len(query_terms.intersection(haystack_terms))
-        for alias in key_aliases.get(memory["key"], ()):
-            if alias in query.lower():
-                score += 3
-
-        if score > 0:
-            score += round(memory["confidence"] * 2)
-            scored.append((score, memory))
-
-    scored.sort(
-        key=lambda item: (
-            item[0],
-            item[1]["confidence"],
-            item[1]["updated_at"] or "",
-        ),
-        reverse=True,
+    ranked = rank_memories(
+        query=query,
+        memories=list_memories(db_path=db_path),
+        limit=limit,
     )
-    return [memory for _, memory in scored[:limit]]
-
-
-def _normalize_terms(text: str) -> set[str]:
-    import re
-    return {
-        term for term in re.findall(r"[a-z0-9]+", text.lower())
-        if len(term) > 2
-    }
+    return [
+        {key: value for key, value in memory.items()
+         if key != "relevance_score"}
+        for memory in ranked
+    ]
 
 
 def _row_to_dict(row: Iterable) -> dict:
